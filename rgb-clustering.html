@@ -1,0 +1,528 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Color clustering in RGB</title>
+  <style>
+    :root {
+      --ink:#17253b; --muted:#526177; --blue:#2664b8; --amber:#ba731a;
+      --green:#13846e; --line:#dbe2ea; --paper:#fff; --soft:#f5f8fb;
+    }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--paper); color:var(--ink); font-family:Georgia,"Times New Roman",serif; }
+    main { max-width:1280px; padding:28px 36px 48px; margin:auto; }
+    h1 { font-size:clamp(28px,3.4vw,44px); margin:0 0 8px; letter-spacing:-.025em; }
+    .lead { font-size:18px; color:var(--muted); margin:0 0 22px; line-height:1.45; max-width:72ch; }
+    button, select, input { font:inherit; }
+    .choices, .toolbar, .params, .hint, .panel h2, .status { font-family:system-ui,sans-serif; }
+    .choices { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px; }
+    .choice, .action {
+      border:1px solid #bac8d6; background:#fff; color:var(--ink);
+      border-radius:8px; cursor:pointer; padding:9px 14px; font-size:15px; font-weight:600;
+    }
+    .choice[aria-pressed="true"] { background:var(--ink); border-color:var(--ink); color:#fff; }
+    .choice:focus-visible, .action:focus-visible, select:focus-visible, input:focus-visible {
+      outline:3px solid #6aacf4; outline-offset:2px;
+    }
+    .params {
+      display:flex; gap:14px 22px; flex-wrap:wrap; align-items:end;
+      padding:10px 0 12px; font-size:14px;
+    }
+    .params label { display:flex; flex-direction:column; gap:4px; font-weight:600; }
+    .params label[hidden], [hidden] { display:none !important; }
+    .params select, .params input[type="range"] { min-width:160px; }
+    .params output { font-weight:500; color:var(--muted); }
+    .toolbar {
+      border-top:1px solid var(--line); border-bottom:1px solid var(--line);
+      padding:12px 0; display:flex; gap:10px; align-items:center; flex-wrap:wrap;
+    }
+    .action.primary { background:var(--green); color:#fff; border-color:var(--green); }
+    .status { color:var(--muted); font-size:15px; }
+    .panels {
+      display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:16px; padding-top:22px;
+    }
+    .panel { background:var(--soft); border:1px solid var(--line); border-radius:10px; padding:12px 12px 14px; }
+    .panel h2 {
+      margin:0 0 10px; font:700 12px system-ui,sans-serif; letter-spacing:.08em;
+      text-transform:uppercase; color:var(--muted);
+    }
+    .panel canvas { display:block; width:100%; height:auto; background:#fff; border-radius:6px; }
+    .img-canvas { image-rendering:pixelated; image-rendering:crisp-edges; }
+    .hint { margin:18px 0 0; color:var(--muted); font-size:13px; line-height:1.45; }
+    .file { font-size:13px; font-weight:600; }
+    @media (max-width:900px) {
+      main { padding:20px 14px 36px; }
+      .panels { grid-template-columns:1fr; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Color clustering in RGB</h1>
+  <p class="lead">The XY demos are for mechanics. On images the same algorithms run in RGB: each pixel is a 3D color. Output replaces every pixel by its cluster mean (vector quantization). Clusters need not be spatially connected.</p>
+
+  <nav class="choices" aria-label="Algorithm">
+    <button class="choice" data-algo="kmeans" aria-pressed="true" type="button">K-means</button>
+    <button class="choice" data-algo="meanshift" aria-pressed="false" type="button">Mean shift</button>
+    <button class="choice" data-algo="hierarchical" aria-pressed="false" type="button">Hierarchical</button>
+  </nav>
+
+  <div class="params">
+    <label id="k-wrap">K clusters
+      <select id="k">
+        <option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option>
+      </select>
+    </label>
+    <label id="r-wrap" hidden>Window radius r (RGB)
+      <input id="radius" type="range" min="8" max="80" value="28">
+      <output id="radius-out">28</output>
+    </label>
+    <label id="link-wrap" hidden>Linkage
+      <select id="linkage">
+        <option value="single" selected>Minimum (nearest neighbor)</option>
+        <option value="complete">Maximum (furthest neighbor)</option>
+        <option value="average">Average</option>
+      </select>
+    </label>
+    <label class="file">Load an image
+      <input id="file" type="file" accept="image/*">
+    </label>
+  </div>
+
+  <div class="toolbar">
+    <button class="action primary" id="run" type="button">Cluster</button>
+    <button class="action" id="reset" type="button">Synthetic image</button>
+    <span class="status" id="status" aria-live="polite"></span>
+  </div>
+
+  <div class="panels">
+    <section class="panel">
+      <h2>Input</h2>
+      <canvas id="in" class="img-canvas" width="160" height="120" role="img" aria-label="Input image"></canvas>
+    </section>
+    <section class="panel">
+      <h2>RGB space before clustering</h2>
+      <canvas id="space-before" width="420" height="320" role="img" aria-label="Pixels in RGB space, original colors"></canvas>
+    </section>
+    <section class="panel">
+      <h2>RGB space after clustering</h2>
+      <canvas id="space" width="420" height="320" role="img" aria-label="Pixels in RGB space, colored by cluster"></canvas>
+    </section>
+    <section class="panel">
+      <h2>Output (cluster mean color)</h2>
+      <canvas id="out" class="img-canvas" width="160" height="120" role="img" aria-label="Clustered output image"></canvas>
+    </section>
+  </div>
+  <p class="hint">K-means uses Algorithm 16.5 (K data pixels as centers). Mean shift: one window per pixel in RGB, then merge nearby modes. Hierarchical: agglomerative, then cut the tree at K. Spatial location is not a feature.</p>
+</main>
+<script>
+(function () {
+  const MAX_SIDE = 96;
+  const MS_CAP = 1400;
+  const HIER_CAP = 256;
+  const inCv = document.getElementById("in");
+  const outCv = document.getElementById("out");
+  const spBeforeCv = document.getElementById("space-before");
+  const spCv = document.getElementById("space");
+  const inCtx = inCv.getContext("2d");
+  const outCtx = outCv.getContext("2d");
+  const $ = (id) => document.getElementById(id);
+
+  const state = {
+    algo: "kmeans",
+    k: 3,
+    radius: 28,
+    linkage: "single",
+    w: 160,
+    h: 120,
+    pixels: null
+  };
+
+  function dist2(a, b) {
+    return (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+  }
+  function dist(a, b) { return Math.sqrt(dist2(a, b)); }
+  function nearest(p, centers) {
+    let best = 0, bestD = Infinity;
+    for (let i = 0; i < centers.length; i++) {
+      const d = dist2(p, centers[i]);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    return best;
+  }
+  function meanRGB(idxs, pix) {
+    const m = [0, 0, 0];
+    if (!idxs.length) return m;
+    for (const i of idxs) {
+      m[0] += pix[i][0]; m[1] += pix[i][1]; m[2] += pix[i][2];
+    }
+    return [m[0] / idxs.length, m[1] / idxs.length, m[2] / idxs.length];
+  }
+  function rgbStr(c) {
+    return "rgb(" + Math.round(c[0]) + "," + Math.round(c[1]) + "," + Math.round(c[2]) + ")";
+  }
+
+  function paintSynthetic(ctx, w, h) {
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, "#6aa8d8");
+    g.addColorStop(0.45, "#cfe6f4");
+    g.addColorStop(0.45, "#5a9a46");
+    g.addColorStop(1, "#2f6b2a");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = "#c9a15b";
+    ctx.fillRect(0, h * 0.72, w, h * 0.28);
+    ctx.fillStyle = "#b43c32";
+    ctx.fillRect(w * 0.18, h * 0.38, w * 0.28, h * 0.34);
+    ctx.fillStyle = "#d4b84a";
+    ctx.beginPath();
+    ctx.arc(w * 0.72, h * 0.32, Math.min(w, h) * 0.16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#3d4a58";
+    ctx.fillRect(w * 0.52, h * 0.5, w * 0.08, h * 0.22);
+    const img = ctx.getImageData(0, 0, w, h);
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const n = (Math.random() - 0.5) * 18;
+      d[i] = Math.max(0, Math.min(255, d[i] + n));
+      d[i + 1] = Math.max(0, Math.min(255, d[i + 1] + n));
+      d[i + 2] = Math.max(0, Math.min(255, d[i + 2] + n));
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  function readPixels(canvas) {
+    const { width: w, height: h } = canvas;
+    const data = canvas.getContext("2d").getImageData(0, 0, w, h).data;
+    const pix = [];
+    for (let i = 0; i < data.length; i += 4) pix.push([data[i], data[i + 1], data[i + 2]]);
+    return { w, h, pix };
+  }
+
+  function writePixels(canvas, pix, w, h) {
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    const img = ctx.createImageData(w, h);
+    const d = img.data;
+    for (let i = 0; i < pix.length; i++) {
+      const o = i * 4;
+      d[o] = Math.round(pix[i][0]);
+      d[o + 1] = Math.round(pix[i][1]);
+      d[o + 2] = Math.round(pix[i][2]);
+      d[o + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  function fitCanvas(src, dw, dh) {
+    inCv.width = dw;
+    inCv.height = dh;
+    inCtx.imageSmoothingEnabled = true;
+    inCtx.drawImage(src, 0, 0, dw, dh);
+  }
+
+  function sizeFrom(sw, sh) {
+    const s = Math.min(1, MAX_SIDE / Math.max(sw, sh));
+    return [Math.max(16, Math.round(sw * s)), Math.max(16, Math.round(sh * s))];
+  }
+
+  function kmeans(pix, k) {
+    const n = pix.length;
+    const pick = [];
+    const used = new Set();
+    while (pick.length < k) {
+      const i = Math.floor(Math.random() * n);
+      if (used.has(i)) continue;
+      used.add(i);
+      pick.push(i);
+    }
+    let centers = pick.map((i) => pix[i].slice());
+    let labels = new Array(n).fill(0);
+    for (let it = 0; it < 18; it++) {
+      for (let i = 0; i < n; i++) labels[i] = nearest(pix[i], centers);
+      const groups = Array.from({ length: k }, () => []);
+      labels.forEach((lab, i) => groups[lab].push(i));
+      for (let j = 0; j < k; j++) {
+        if (groups[j].length) continue;
+        let far = 0, farD = -1;
+        for (let i = 0; i < n; i++) {
+          const d = dist2(pix[i], centers[labels[i]]);
+          if (d > farD) { farD = d; far = i; }
+        }
+        const old = labels[far];
+        labels[far] = j;
+        groups[old] = groups[old].filter((x) => x !== far);
+        groups[j].push(far);
+      }
+      const next = groups.map((g, j) => g.length ? meanRGB(g, pix) : centers[j]);
+      let moved = 0;
+      for (let j = 0; j < k; j++) moved = Math.max(moved, dist(centers[j], next[j]));
+      centers = next;
+      if (moved < 0.4) break;
+    }
+    return { labels, centers };
+  }
+
+  function meanShift(pix, r) {
+    const n = pix.length;
+    let idx = Array.from({ length: n }, (_, i) => i);
+    if (n > MS_CAP) {
+      idx = [];
+      const step = n / MS_CAP;
+      for (let t = 0; t < MS_CAP; t++) idx.push(Math.min(n - 1, Math.floor(t * step)));
+    }
+    const m = idx.length;
+    const r2 = r * r;
+    let centers = idx.map((i) => pix[i].slice());
+    for (let it = 0; it < 12; it++) {
+      let maxS = 0;
+      const next = centers.map((c) => {
+        const acc = [0, 0, 0];
+        let cnt = 0;
+        for (const i of idx) {
+          if (dist2(pix[i], c) <= r2) {
+            acc[0] += pix[i][0]; acc[1] += pix[i][1]; acc[2] += pix[i][2];
+            cnt++;
+          }
+        }
+        if (!cnt) return c;
+        const mu = [acc[0] / cnt, acc[1] / cnt, acc[2] / cnt];
+        maxS = Math.max(maxS, dist(c, mu));
+        return mu;
+      });
+      centers = next;
+      if (maxS < 0.6) break;
+    }
+    const merge = 0.45 * r;
+    const parent = Array.from({ length: m }, (_, i) => i);
+    const find = (x) => (parent[x] === x ? x : (parent[x] = find(parent[x])));
+    for (let i = 0; i < m; i++)
+      for (let j = i + 1; j < m; j++)
+        if (dist(centers[i], centers[j]) <= merge) {
+          const a = find(i), b = find(j);
+          if (a !== b) parent[b] = a;
+        }
+    const map = new Map();
+    const modes = [];
+    for (let i = 0; i < m; i++) {
+      const p = find(i);
+      if (!map.has(p)) {
+        map.set(p, modes.length);
+        modes.push(centers[i].slice());
+      }
+    }
+    const labels = pix.map((p) => nearest(p, modes));
+    return { labels, centers: modes };
+  }
+
+  function subsampleIdx(n, cap) {
+    if (n <= cap) return Array.from({ length: n }, (_, i) => i);
+    const idx = [];
+    const step = n / cap;
+    for (let t = 0; t < cap; t++) idx.push(Math.min(n - 1, Math.floor(t * step)));
+    return idx;
+  }
+
+  function hierarchical(pix, k, kind) {
+    const idx = subsampleIdx(pix.length, HIER_CAP);
+    const m = idx.length;
+    const kk = Math.max(1, Math.min(k, m));
+    const D = new Float64Array(m * m);
+    for (let i = 0; i < m; i++) {
+      for (let j = i + 1; j < m; j++) {
+        const d = dist(pix[idx[i]], pix[idx[j]]);
+        D[i * m + j] = D[j * m + i] = d;
+      }
+    }
+    const active = new Uint8Array(m).fill(1);
+    const size = new Int32Array(m).fill(1);
+    const members = Array.from({ length: m }, (_, i) => [i]);
+    let nCl = m;
+    while (nCl > kk) {
+      let bestI = -1, bestJ = -1, bestD = Infinity;
+      for (let i = 0; i < m; i++) {
+        if (!active[i]) continue;
+        const row = i * m;
+        for (let j = i + 1; j < m; j++) {
+          if (!active[j]) continue;
+          const d = D[row + j];
+          if (d < bestD) { bestD = d; bestI = i; bestJ = j; }
+        }
+      }
+      const ni = size[bestI], nj = size[bestJ];
+      const rowI = bestI * m, rowJ = bestJ * m;
+      for (let t = 0; t < m; t++) {
+        if (!active[t] || t === bestI || t === bestJ) continue;
+        const dit = D[rowI + t], djt = D[rowJ + t];
+        let d;
+        if (kind === "single") d = Math.min(dit, djt);
+        else if (kind === "complete") d = Math.max(dit, djt);
+        else d = (ni * dit + nj * djt) / (ni + nj);
+        D[rowI + t] = D[t * m + bestI] = d;
+      }
+      members[bestI] = members[bestI].concat(members[bestJ]);
+      members[bestJ] = null;
+      size[bestI] = ni + nj;
+      active[bestJ] = 0;
+      nCl--;
+    }
+    const centers = [];
+    for (let i = 0; i < m; i++) {
+      if (!active[i]) continue;
+      centers.push(meanRGB(members[i].map((s) => idx[s]), pix));
+    }
+    return { labels: pix.map((p) => nearest(p, centers)), centers, sampled: m };
+  }
+
+  function iso(r, g, b) {
+    return [(r - b) * 0.72, g * 0.78 - (r + b) * 0.28];
+  }
+
+  function spaceCamera(pix) {
+    const stride = Math.max(1, Math.floor(pix.length / 1800));
+    const samples = [];
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (let i = 0; i < pix.length; i += stride) {
+      const p = iso(pix[i][0], pix[i][1], pix[i][2]);
+      samples.push({ i, x: p[0], y: p[1], z: pix[i][0] + pix[i][1] + pix[i][2] });
+      minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]);
+      minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]);
+    }
+    samples.sort((a, b) => a.z - b.z);
+    const span = Math.max(40, maxX - minX, maxY - minY);
+    const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+    return {
+      samples,
+      minX: cx - span * 0.62, maxX: cx + span * 0.62,
+      minY: cy - span * 0.55, maxY: cy + span * 0.55
+    };
+  }
+
+  function drawSpace(canvas, pix, cam, colorOf, centers) {
+    const ctx = canvas.getContext("2d");
+    const w = canvas.width, h = canvas.height;
+    ctx.fillStyle = "#f5f8fb";
+    ctx.fillRect(0, 0, w, h);
+    const pad = 28;
+    const sx = (w - 2 * pad) / (cam.maxX - cam.minX);
+    const sy = (h - 2 * pad) / (cam.maxY - cam.minY);
+    const toXY = (x, y) => [pad + (x - cam.minX) * sx, h - pad - (y - cam.minY) * sy];
+    const to = (r, g, b) => {
+      const p = iso(r, g, b);
+      return toXY(p[0], p[1]);
+    };
+    const O = to(0, 0, 0);
+    const axis = 90;
+    const R = to(axis, 0, 0);
+    const G = to(0, axis, 0);
+    const B = to(0, 0, axis);
+    ctx.strokeStyle = "#c5d0dc";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(O[0], O[1]); ctx.lineTo(R[0], R[1]);
+    ctx.moveTo(O[0], O[1]); ctx.lineTo(G[0], G[1]);
+    ctx.moveTo(O[0], O[1]); ctx.lineTo(B[0], B[1]);
+    ctx.stroke();
+    ctx.fillStyle = "#526177";
+    ctx.font = "12px system-ui,sans-serif";
+    ctx.fillText("R", R[0] + 4, R[1]);
+    ctx.fillText("G", G[0] + 4, G[1]);
+    ctx.fillText("B", B[0] + 4, B[1]);
+    cam.samples.forEach((s) => {
+      const p = toXY(s.x, s.y);
+      ctx.fillStyle = rgbStr(colorOf(s.i));
+      ctx.beginPath();
+      ctx.arc(p[0], p[1], 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    if (!centers) return;
+    centers.forEach((c) => {
+      const p = to(c[0], c[1], c[2]);
+      ctx.fillStyle = rgbStr(c);
+      ctx.strokeStyle = "#17253b";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(p[0], p[1], 6.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    });
+  }
+
+  function cluster() {
+    const { w, h, pix } = readPixels(inCv);
+    state.w = w; state.h = h; state.pixels = pix;
+    const t0 = performance.now();
+    const result = state.algo === "kmeans"
+      ? kmeans(pix, state.k)
+      : state.algo === "hierarchical"
+        ? hierarchical(pix, state.k, state.linkage)
+        : meanShift(pix, state.radius);
+    const out = pix.map((_, i) => result.centers[result.labels[i]]);
+    writePixels(outCv, out, w, h);
+    const cam = spaceCamera(pix);
+    drawSpace(spBeforeCv, pix, cam, (i) => pix[i], null);
+    drawSpace(spCv, pix, cam, (i) => result.centers[result.labels[i]], result.centers);
+    const ms = Math.round(performance.now() - t0);
+    const nCl = result.centers.length;
+    const names = { single: "min", complete: "max", average: "avg" };
+    $("status").textContent = (state.algo === "kmeans"
+      ? "K-means, K=" + state.k
+      : state.algo === "hierarchical"
+        ? "Hierarchical, " + names[state.linkage] + " linkage, K=" + state.k
+        : "Mean shift, r=" + state.radius + ", " + nCl + " modes")
+      + " · " + w + "×" + h + " pixels · " + ms + " ms";
+  }
+
+  function makeSynthetic() {
+    const w = 160, h = 120;
+    inCv.width = w; inCv.height = h;
+    paintSynthetic(inCtx, w, h);
+    cluster();
+  }
+
+  function loadFile(file) {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const [dw, dh] = sizeFrom(img.width, img.height);
+      fitCanvas(img, dw, dh);
+      cluster();
+    };
+    img.src = url;
+  }
+
+  document.querySelectorAll(".choice").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.algo = btn.dataset.algo;
+      document.querySelectorAll(".choice").forEach((b) => b.setAttribute("aria-pressed", b === btn ? "true" : "false"));
+      $("k-wrap").hidden = state.algo === "meanshift";
+      $("r-wrap").hidden = state.algo !== "meanshift";
+      $("link-wrap").hidden = state.algo !== "hierarchical";
+      cluster();
+    });
+  });
+  $("k").addEventListener("change", (e) => { state.k = +e.target.value; cluster(); });
+  $("linkage").addEventListener("change", (e) => { state.linkage = e.target.value; cluster(); });
+  $("radius").addEventListener("input", (e) => {
+    state.radius = +e.target.value;
+    $("radius-out").textContent = String(state.radius);
+  });
+  $("radius").addEventListener("change", () => cluster());
+  $("run").addEventListener("click", cluster);
+  $("reset").addEventListener("click", makeSynthetic);
+  $("file").addEventListener("change", (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (f) loadFile(f);
+  });
+
+  $("k-wrap").hidden = false;
+  $("r-wrap").hidden = true;
+  $("link-wrap").hidden = true;
+  makeSynthetic();
+})();
+</script>
+</body>
+</html>

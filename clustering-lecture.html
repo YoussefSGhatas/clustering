@@ -1,0 +1,1336 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Clustering, step by step</title>
+  <style>
+    :root {
+      --ink:#17253b; --muted:#526177; --blue:#2664b8; --amber:#ba731a;
+      --green:#13846e; --red:#c43c3c; --purple:#7b3fa0; --pink:#b44a86;
+      --line:#dbe2ea; --paper:#fff; --soft:#f5f8fb; --track:#e8eef4;
+    }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--paper); color:var(--ink); font-family:Georgia,"Times New Roman",serif; }
+    main { max-width:1280px; padding:28px 36px 48px; margin:auto; }
+    h1 { font-size:clamp(28px,3.4vw,44px); margin:0 0 8px; letter-spacing:-.025em; }
+    .lead { font-size:18px; color:var(--muted); margin:0 0 22px; line-height:1.45; max-width:70ch; }
+    button, select, input { font:inherit; }
+    .choices, .toolbar, .params, .caption, .hint { font-family:system-ui,sans-serif; }
+    .choices { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px; }
+    .choice, .action {
+      border:1px solid #bac8d6; background:#fff; color:var(--ink);
+      border-radius:8px; cursor:pointer; padding:9px 14px; font-size:15px; font-weight:600;
+    }
+    .choice[aria-pressed="true"] { background:var(--ink); border-color:var(--ink); color:#fff; }
+    .choice:focus-visible, .action:focus-visible, select:focus-visible, input:focus-visible {
+      outline:3px solid #6aacf4; outline-offset:2px;
+    }
+    .params {
+      display:flex; gap:14px 22px; flex-wrap:wrap; align-items:end;
+      padding:10px 0 12px; color:var(--muted); font-size:14px;
+    }
+    .params label { display:flex; flex-direction:column; gap:4px; font-weight:600; color:var(--ink); }
+    .params label.check { flex-direction:row; align-items:center; gap:8px; min-width:0; }
+    .params label.check input { width:16px; height:16px; accent-color:var(--green); }
+    .params label[hidden], [hidden] { display:none !important; }
+    .params select, .params input[type="range"] { min-width:160px; }
+    .params output { font-weight:500; color:var(--muted); }
+    .toolbar {
+      border-top:1px solid var(--line); border-bottom:1px solid var(--line);
+      padding:12px 0; display:flex; gap:10px; align-items:center; flex-wrap:wrap;
+    }
+    .action.primary { background:var(--green); color:#fff; border-color:var(--green); min-width:118px; }
+    .step-count { min-width:210px; font-size:15px; color:var(--muted); }
+    .stage { display:grid; grid-template-columns:minmax(0,1fr) minmax(260px,340px); gap:28px; padding-top:20px; }
+    .plot-wrap { position:relative; background:var(--soft); border:1px solid var(--line); border-radius:10px; }
+    canvas { display:block; width:100%; height:auto; cursor:pointer; border-radius:10px; }
+    .caption {
+      margin-top:12px; padding:14px 16px; background:var(--soft); border:1px solid var(--line);
+      border-radius:8px; min-height:4.6em;
+    }
+    .caption .kicker { font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); font-weight:700; margin-bottom:4px; }
+    .caption .line { font-size:18px; line-height:1.4; font-weight:600; }
+    .caption .sub { margin-top:6px; color:var(--muted); font-size:14px; line-height:1.45; font-weight:400; }
+    .readout { border-left:1px solid var(--line); padding-left:22px; display:flex; flex-direction:column; gap:14px; }
+    .readout h2 { margin:0; font:700 13px system-ui,sans-serif; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); }
+    .algo { margin:0; font-size:15px; line-height:1.55; }
+    .algo ol { margin:8px 0 0; padding-left:1.2em; }
+    .algo li { margin:0 0 6px; }
+    .algo li.now { font-weight:700; color:var(--green); }
+    .legend { display:flex; flex-direction:column; gap:7px; font-size:14px; }
+    .legend span { display:flex; align-items:center; gap:8px; }
+    .swatch { width:12px; height:12px; border-radius:50%; border:1px solid #9aa8b8; flex:0 0 12px; }
+    .swatch.plus { border-radius:0; background:transparent; box-shadow:inset 0 0 0 1px currentColor; }
+    .hint { margin:18px 0 0; color:var(--muted); font-size:13px; line-height:1.45; }
+    @media (max-width:900px) {
+      main { padding:20px 14px 36px; }
+      .stage { grid-template-columns:1fr; }
+      .readout { border-left:0; border-top:1px solid var(--line); padding:18px 0 0; }
+    }
+    @media (prefers-reduced-motion:reduce) { canvas { cursor:pointer; } }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Clustering, step by step</h1>
+  <p class="lead">K-means (Algorithm 16.5), mean shift (lecture steps), and agglomerative hierarchical clustering (bottom-up). XY for visualization. Click <b>Next step</b> or the plot.</p>
+
+  <nav class="choices" aria-label="Algorithm">
+    <button class="choice" data-algo="kmeans" aria-pressed="true" type="button">K-means</button>
+    <button class="choice" data-algo="meanshift" aria-pressed="false" type="button">Mean shift</button>
+    <button class="choice" data-algo="hierarchical" aria-pressed="false" type="button">Hierarchical</button>
+  </nav>
+
+  <div class="params">
+    <label id="k-wrap">K clusters
+      <select id="k">
+        <option>2</option><option selected>3</option><option>4</option><option>5</option>
+      </select>
+    </label>
+    <label id="r-wrap" hidden>Window radius r
+      <input id="radius" class="form-range" type="range" min="4" max="50" value="22">
+      <output id="radius-out">22</output>
+    </label>
+    <label id="windows-wrap" class="check" hidden>
+      <input id="show-windows" type="checkbox">
+      Show windows
+    </label>
+    <label id="link-wrap" hidden>Linkage
+      <select id="linkage">
+        <option value="single" selected>Minimum (nearest neighbor)</option>
+        <option value="complete">Maximum (furthest neighbor)</option>
+        <option value="average">Average</option>
+      </select>
+    </label>
+    <label id="cutk-wrap" hidden>Cut into clusters
+      <select id="cut-k"></select>
+    </label>
+    <label id="cutd-wrap" hidden>Cut distance
+      <input id="cut-d" type="range" min="0" max="100" value="40">
+      <output id="cut-d-out">0</output>
+    </label>
+  </div>
+
+  <div class="toolbar">
+    <button class="action" id="prev" type="button">Previous</button>
+    <button class="action primary" id="next" type="button">Next step</button>
+    <button class="action" id="reset" type="button">Reset</button>
+    <span class="step-count" id="step-count" aria-live="polite"></span>
+  </div>
+
+  <div class="stage">
+    <div>
+      <div class="plot-wrap">
+        <canvas id="plot" width="900" height="620" role="img" aria-label="Clustering plot. Click to advance, or to place a mean-shift window."></canvas>
+      </div>
+      <div class="caption" aria-live="polite">
+        <div class="kicker" id="cap-kicker">Lecture step</div>
+        <div class="line" id="cap-line"></div>
+        <div class="sub" id="cap-sub"></div>
+      </div>
+    </div>
+    <aside class="readout">
+      <h2>Algorithm on this slide</h2>
+      <div class="algo" id="algo-box"></div>
+      <h2>Legend</h2>
+      <div class="legend" id="legend"></div>
+    </aside>
+  </div>
+  <p class="hint">Keys: → or Space next, ← previous, R reset. Hierarchical clustering is deterministic for a given linkage; Reset rewinds the merges.</p>
+</main>
+<script>
+(function () {
+  const COLORS = ["#2664b8", "#c43c3c", "#13846e", "#ba731a", "#7b3fa0", "#b44a86"];
+  const UNLABELED = "#8a94a3";
+  const canvas = document.getElementById("plot");
+  const ctx = canvas.getContext("2d");
+  const $ = (id) => document.getElementById(id);
+
+  const state = {
+    algo: "kmeans",
+    k: 3,
+    radius: 22,
+    showWindows: false,
+    linkage: "single",
+    cutK: 3,
+    cutDist: null,
+    seed: 7,
+    points: [],
+    dim: 2,
+    steps: [],
+    i: 0
+  };
+
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = a + 0x6D2B79F5 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function gauss(rng) {
+    const u = Math.max(1e-12, rng());
+    const v = rng();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  }
+  function dist2(a, b) {
+    let s = 0;
+    for (let i = 0; i < a.length; i++) s += (a[i] - b[i]) ** 2;
+    return s;
+  }
+  function dist(a, b) { return Math.sqrt(dist2(a, b)); }
+  function nearest(p, centers) {
+    let best = 0, bestD = Infinity;
+    for (let i = 0; i < centers.length; i++) {
+      const d = dist2(p, centers[i]);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    return best;
+  }
+  function meanOf(indices, points, dim) {
+    const m = new Array(dim).fill(0);
+    if (!indices.length) return m;
+    for (const i of indices) for (let d = 0; d < dim; d++) m[d] += points[i][d];
+    for (let d = 0; d < dim; d++) m[d] /= indices.length;
+    return m;
+  }
+  function copyPts(pts) { return pts.map((p) => p.slice()); }
+  function sameCenters(a, b, eps) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (dist(a[i], b[i]) > eps) return false;
+    return true;
+  }
+  function inBall(p, c, r) { return dist(p, c) <= r; }
+  function membersOf(points, c, r) {
+    const idx = [];
+    for (let i = 0; i < points.length; i++) if (inBall(points[i], c, r)) idx.push(i);
+    return idx;
+  }
+  function shuffle(rng, n) {
+    const a = Array.from({ length: n }, (_, i) => i);
+    for (let i = n - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  }
+
+  function blob(rng, n, cx, cy, sx, sy) {
+    const pts = [];
+    for (let i = 0; i < n; i++) pts.push([cx + gauss(rng) * sx, cy + gauss(rng) * sy]);
+    return pts;
+  }
+
+  const LETTERS = "ABCDEFGH";
+
+  function hierPoints() {
+    return [
+      [28, 52], [36, 58], [30, 44],
+      [74, 76], [82, 70],
+      [70, 26], [80, 32], [66, 34]
+    ];
+  }
+
+  function currentData() {
+    if (state.algo === "hierarchical") return { points: hierPoints(), dim: 2 };
+    const rng = mulberry32(state.seed + 17);
+    return {
+      points: [
+        ...blob(rng, 28, 28, 70, 7, 7),
+        ...blob(rng, 28, 78, 28, 7, 7),
+        ...blob(rng, 28, 82, 78, 7.5, 7)
+      ],
+      dim: 2
+    };
+  }
+
+  function kmeansSteps(points, k, dim) {
+    const rng = mulberry32(state.seed + 101);
+    const steps = [];
+    steps.push({
+      type: "data",
+      centers: [],
+      labels: points.map(() => -1),
+      title: "Data in feature space",
+      quote: "x could be any set of features for which we can compute a distance (careful about scaling).",
+      note: "XY for visualization. For color segmentation this would be RGB."
+    });
+
+    const pick = shuffle(rng, points.length).slice(0, k);
+    let centers = pick.map((i) => points[i].slice());
+    steps.push({
+      type: "init",
+      centers: copyPts(centers),
+      labels: points.map(() => -1),
+      title: "Choose k data points to act as cluster centers",
+      quote: "Algorithm 16.5: Choose k data points to act as cluster centers.",
+      note: "K = " + k + ". This is the only initialization the lecture uses."
+    });
+
+    const maxIter = 20;
+    for (let it = 1; it <= maxIter; it++) {
+      const labels = points.map((p) => nearest(p, centers));
+      const groups = Array.from({ length: k }, () => []);
+      labels.forEach((lab, i) => groups[lab].push(i));
+
+      const empty = [];
+      for (let j = 0; j < k; j++) if (!groups[j].length) empty.push(j);
+      if (empty.length) {
+        for (const j of empty) {
+          let far = 0, farD = -1;
+          for (let i = 0; i < points.length; i++) {
+            const d = dist2(points[i], centers[labels[i]]);
+            if (d > farD) { farD = d; far = i; }
+          }
+          const oldLab = labels[far];
+          labels[far] = j;
+          groups[oldLab] = groups[oldLab].filter((x) => x !== far);
+          groups[j].push(far);
+        }
+        steps.push({
+          type: "empty",
+          centers: copyPts(centers),
+          labels: labels.slice(),
+          iter: it,
+          title: "Ensure every cluster has at least one data point",
+          quote: "Supply empty clusters with a point chosen at random from points far from their cluster center.",
+          note: "Empty-cluster repair, iteration " + it + "."
+        });
+      }
+
+      steps.push({
+        type: "assign",
+        centers: copyPts(centers),
+        labels: labels.slice(),
+        iter: it,
+        voronoi: dim === 2,
+        title: "Allocate each data point to the cluster whose center is nearest",
+        quote: "Fix cluster centers; allocate points to the closest cluster.",
+        note: "Iteration " + it + "."
+      });
+
+      const old = copyPts(centers);
+      const next = groups.map((g, j) => g.length ? meanOf(g, points, dim) : old[j]);
+      steps.push({
+        type: "recompute",
+        centers: copyPts(next),
+        oldCenters: old,
+        labels: labels.slice(),
+        iter: it,
+        title: "Replace the cluster centers with the mean of the elements in their clusters",
+        quote: "Fix allocation; compute best cluster centers.",
+        voronoi: dim === 2,
+        note: "Iteration " + it + ". Only the centers move."
+      });
+      centers = next;
+      if (sameCenters(old, centers, 1e-4)) {
+        steps.push({
+          type: "done",
+          centers: copyPts(centers),
+          labels: labels.slice(),
+          iter: it,
+          voronoi: dim === 2,
+          title: "Cluster centers are unchanged — stop",
+          quote: "Until the cluster centers are unchanged.",
+          note: "Converged after " + it + " iteration" + (it === 1 ? "" : "s") + "."
+        });
+        break;
+      }
+      if (it === maxIter) {
+        steps.push({
+          type: "done",
+          centers: copyPts(centers),
+          labels: labels.slice(),
+          iter: it,
+          voronoi: dim === 2,
+          title: "Stopped at the iteration cap",
+          quote: "Until the cluster centers are unchanged.",
+          note: "Centers were still moving at iteration " + it + "."
+        });
+      }
+    }
+    return steps;
+  }
+
+  function meanShiftAll(points, dim, r) {
+    const steps = [];
+    const init = points.map((p) => p.slice());
+    steps.push({
+      type: "data",
+      windows: [],
+      labels: points.map(() => -1),
+      title: "Data in feature space",
+      quote: "The mean shift algorithm seeks a mode or local maximum of density of a given distribution.",
+      note: "Original samples stay fixed. Only the windows move."
+    });
+    steps.push({
+      type: "windows",
+      windows: copyPts(init),
+      labels: points.map(() => -1),
+      title: "Initialize windows at each individual point",
+      quote: "Choose a search window (width and location). Here: one window of radius r at every point.",
+      note: "r = " + r.toFixed(1) + "."
+    });
+
+    let windows = copyPts(init);
+    const maxIter = 20;
+    for (let it = 1; it <= maxIter; it++) {
+      const means = windows.map((w) => {
+        const mem = membersOf(points, w, r);
+        return mem.length ? meanOf(mem, points, dim) : w.slice();
+      });
+      const members = windows.map((w) => membersOf(points, w, r));
+      steps.push({
+        type: "mean",
+        windows: copyPts(windows),
+        means: copyPts(means),
+        members,
+        labels: points.map(() => -1),
+        iter: it,
+        title: "Compute the mean of the data in the search window",
+        quote: "The mean uses the original points inside the window, not shifted positions.",
+        note: "Iteration " + it + "."
+      });
+      const shiftMax = windows.reduce((acc, w, i) => Math.max(acc, dist(w, means[i])), 0);
+      const old = copyPts(windows);
+      windows = copyPts(means);
+      steps.push({
+        type: "shift",
+        windows: copyPts(windows),
+        oldWindows: old,
+        means: copyPts(means),
+        members: windows.map((w) => membersOf(points, w, r)),
+        labels: points.map(() => -1),
+        iter: it,
+        title: "Center the search window at the new mean location",
+        quote: "Repeat until convergence.",
+        note: "Max shift = " + shiftMax.toFixed(3) + "."
+      });
+      if (shiftMax < 1e-3 * Math.max(r, 1) || shiftMax < 1e-4) break;
+    }
+
+    const mergeTol = 0.45 * r;
+    const parent = windows.map((_, i) => i);
+    function find(x) { return parent[x] === x ? x : (parent[x] = find(parent[x])); }
+    function union(a, b) { a = find(a); b = find(b); if (a !== b) parent[b] = a; }
+    for (let i = 0; i < windows.length; i++)
+      for (let j = i + 1; j < windows.length; j++)
+        if (dist(windows[i], windows[j]) <= mergeTol) union(i, j);
+    const rootToCluster = new Map();
+    let cid = 0;
+    const winCluster = windows.map((_, i) => {
+      const r0 = find(i);
+      if (!rootToCluster.has(r0)) rootToCluster.set(r0, cid++);
+      return rootToCluster.get(r0);
+    });
+    steps.push({
+      type: "merge",
+      windows: copyPts(windows),
+      winCluster: winCluster.slice(),
+      labels: points.map(() => -1),
+      title: "Merge windows that end up near the same peak or mode",
+      quote: "Pixels that converge to the same assignment belong to the same cluster.",
+      note: cid + " mode" + (cid === 1 ? "" : "s") + "."
+    });
+
+    const labels = winCluster.slice();
+    steps.push({
+      type: "labeled",
+      windows: copyPts(windows),
+      winCluster: winCluster.slice(),
+      labels,
+      title: "Points that converge to the same mode belong to the same cluster",
+      quote: "K is not chosen in advance.",
+      note: "Original points stay in their original positions."
+    });
+    return steps;
+  }
+
+  function linkageOf(membersA, membersB, points, kind) {
+    let best = kind === "single" ? Infinity : kind === "complete" ? -Infinity : 0;
+    let pair = [membersA[0], membersB[0]];
+    let sum = 0, n = 0;
+    for (const i of membersA) {
+      for (const j of membersB) {
+        const d = dist(points[i], points[j]);
+        n++;
+        sum += d;
+        if (kind === "single" && d < best) { best = d; pair = [i, j]; }
+        if (kind === "complete" && d > best) { best = d; pair = [i, j]; }
+        if (kind === "average" && (n === 1 || d < dist(points[pair[0]], points[pair[1]]))) pair = [i, j];
+      }
+    }
+    if (kind === "average") best = sum / n;
+    return { dist: best, pair };
+  }
+
+  function closestPair(clusters, points, kind) {
+    let best = null;
+    for (let i = 0; i < clusters.length; i++) {
+      for (let j = i + 1; j < clusters.length; j++) {
+        const L = linkageOf(clusters[i].members, clusters[j].members, points, kind);
+        if (!best || L.dist < best.L.dist - 1e-12) best = { i, j, L };
+      }
+    }
+    return best;
+  }
+
+  function labelsFrom(clusters, n) {
+    const labels = new Array(n).fill(0);
+    clusters.forEach((c, ci) => c.members.forEach((p) => { labels[p] = ci; }));
+    return labels;
+  }
+
+  function hierSteps(points, kind) {
+    const n = points.length;
+    const names = { single: "minimum (nearest neighbor)", complete: "maximum (furthest neighbor)", average: "average" };
+    const live = points.map((_, i) => ({ id: i, members: [i], order: [i] }));
+    const allMerges = [];
+    const work = live.map((c) => ({ id: c.id, members: c.members.slice(), order: c.order.slice() }));
+    while (work.length > 1) {
+      const best = closestPair(work, points, kind);
+      const a = work[best.i], b = work[best.j];
+      allMerges.push({
+        aMembers: a.members.slice(),
+        bMembers: b.members.slice(),
+        aOrder: a.order.slice(),
+        bOrder: b.order.slice(),
+        dist: best.L.dist,
+        pair: best.L.pair.slice()
+      });
+      const merged = {
+        id: n + allMerges.length - 1,
+        members: a.members.concat(b.members),
+        order: a.order.concat(b.order)
+      };
+      const hi = Math.max(best.i, best.j), lo = Math.min(best.i, best.j);
+      work.splice(hi, 1);
+      work.splice(lo, 1);
+      work.push(merged);
+    }
+    const finalOrder = work[0].order;
+    const steps = [];
+    const clusters = points.map((_, i) => ({ id: i, members: [i], order: [i] }));
+    steps.push({
+      type: "init",
+      labels: labelsFrom(clusters, n),
+      clusters: clusters.map((c) => ({ members: c.members.slice() })),
+      merges: [],
+      finalOrder,
+      pair: null,
+      title: "Each point starts as its own cluster",
+      quote: "Initialization: assign each data point to its own cluster. Compute the pairwise distance matrix.",
+      note: "Bottom-up (agglomerative). Linkage = " + names[kind] + "."
+    });
+    const doneMerges = [];
+    allMerges.forEach((m, t) => {
+      steps.push({
+        type: "identify",
+        labels: labelsFrom(clusters, n),
+        clusters: clusters.map((c) => ({ members: c.members.slice() })),
+        merges: doneMerges.map((x) => Object.assign({}, x)),
+        finalOrder,
+        pair: m.pair.slice(),
+        aMembers: m.aMembers.slice(),
+        bMembers: m.bMembers.slice(),
+        pending: { dist: m.dist, left: m.aOrder.slice(), right: m.bOrder.slice() },
+        dist: m.dist,
+        title: "Identify the two closest clusters",
+        quote: "Closest by " + names[kind] + " linkage. Then merge them.",
+        note: LETTERS[m.pair[0]] + " and " + LETTERS[m.pair[1]] + " realize the linkage. d = " + m.dist.toFixed(2) + ". " + (clusters.length) + " clusters now."
+      });
+      const ia2 = clusters.findIndex((c) => m.aMembers.every((p) => c.members.includes(p)) && c.members.length === m.aMembers.length);
+      const ib2 = clusters.findIndex((c) => m.bMembers.every((p) => c.members.includes(p)) && c.members.length === m.bMembers.length);
+      const merged = {
+        id: n + t,
+        members: m.aMembers.concat(m.bMembers),
+        order: m.aOrder.concat(m.bOrder)
+      };
+      const hi = Math.max(ia2, ib2), lo = Math.min(ia2, ib2);
+      clusters.splice(hi, 1);
+      clusters.splice(lo, 1);
+      clusters.push(merged);
+      doneMerges.push({ dist: m.dist, left: m.aOrder.slice(), right: m.bOrder.slice(), pair: m.pair.slice() });
+      steps.push({
+        type: "merge",
+        labels: labelsFrom(clusters, n),
+        clusters: clusters.map((c) => ({ members: c.members.slice() })),
+        merges: doneMerges.map((x) => Object.assign({}, x)),
+        finalOrder,
+        pair: m.pair.slice(),
+        dist: m.dist,
+        title: "Merge those two clusters into a new cluster",
+        quote: "Update the distance matrix to the remaining clusters. Repeat while more than one cluster remains.",
+        note: clusters.length + " cluster" + (clusters.length === 1 ? "" : "s") + " after this merge. d = " + m.dist.toFixed(2) + "."
+      });
+    });
+    steps.push({
+      type: "done",
+      labels: labelsFrom(clusters, n),
+      clusters: clusters.map((c) => ({ members: c.members.slice() })),
+      merges: doneMerges.map((x) => Object.assign({}, x)),
+      finalOrder,
+      pair: null,
+      title: "All points are in a single cluster — the dendrogram is complete",
+      quote: "Cut the tree by a number of clusters, or by a distance threshold on the merges.",
+      note: "Y-axis of the dendrogram is merge distance (linkage)."
+    });
+    const maxDist = allMerges.length ? allMerges[allMerges.length - 1].dist : 1;
+    steps.forEach((s) => { s.maxDist = maxDist; });
+    return steps;
+  }
+
+  function distForK(merges, n, k, maxDist) {
+    if (k >= n) return 0;
+    if (k <= 1) return maxDist;
+    const t = n - k;
+    const dLo = merges[t - 1].dist;
+    const dHi = t < merges.length ? merges[t].dist : maxDist;
+    return (dLo + dHi) / 2;
+  }
+
+  function kForDist(merges, n, T) {
+    let kept = 0;
+    for (const m of merges) if (m.dist <= T + 1e-9) kept++;
+    return n - kept;
+  }
+
+  function clustersAtDistance(merges, n, T) {
+    const parent = Array.from({ length: n }, (_, i) => i);
+    const find = (x) => (parent[x] === x ? x : (parent[x] = find(parent[x])));
+    const union = (a, b) => { a = find(a); b = find(b); if (a !== b) parent[b] = a; };
+    for (const m of merges) {
+      if (m.dist > T + 1e-9) continue;
+      for (const i of m.left) union(i, m.right[0]);
+      for (const j of m.right) union(m.left[0], j);
+    }
+    const map = new Map();
+    const clusters = [];
+    for (let i = 0; i < n; i++) {
+      const r = find(i);
+      if (!map.has(r)) {
+        map.set(r, clusters.length);
+        clusters.push({ members: [] });
+      }
+      clusters[map.get(r)].members.push(i);
+    }
+    return clusters;
+  }
+
+  function currentCut(step) {
+    const n = state.points.length;
+    const merges = step.merges || [];
+    const maxDist = step.maxDist || 1;
+    const T = state.cutDist == null ? distForK(merges, n, state.cutK, maxDist) : state.cutDist;
+    const clusters = clustersAtDistance(merges, n, T);
+    return { T, clusters, k: clusters.length, maxDist, merges };
+  }
+
+  function rebuild() {
+    const { points, dim } = currentData();
+    state.points = points;
+    state.dim = dim;
+    if (state.algo === "kmeans") state.steps = kmeansSteps(points, state.k, dim);
+    else if (state.algo === "meanshift") state.steps = meanShiftAll(points, dim, state.radius);
+    else state.steps = hierSteps(points, state.linkage);
+    state.i = Math.min(state.i, state.steps.length - 1);
+    render();
+  }
+
+  function bounds() {
+    const pts = state.points;
+    const dim = state.dim;
+    if (dim === 1) {
+      let lo = pts[0][0], hi = pts[0][0];
+      for (const p of pts) { lo = Math.min(lo, p[0]); hi = Math.max(hi, p[0]); }
+      const pad = Math.max(8, (hi - lo) * 0.12);
+      return { min: [lo - pad], max: [hi + pad] };
+    }
+    let min = [Infinity, Infinity], max = [-Infinity, -Infinity];
+    for (const p of pts) {
+      min[0] = Math.min(min[0], p[0]); min[1] = Math.min(min[1], p[1]);
+      max[0] = Math.max(max[0], p[0]); max[1] = Math.max(max[1], p[1]);
+    }
+    const dx = Math.max(8, max[0] - min[0]);
+    const dy = Math.max(8, max[1] - min[1]);
+    const pad = 0.14;
+    return { min: [min[0] - dx * pad, min[1] - dy * pad], max: [max[0] + dx * pad, max[1] + dy * pad] };
+  }
+
+  function plotMargins() {
+    if (state.algo === "hierarchical") {
+      return { ml: 48, mr: Math.round(canvas.width * 0.40), mt: 22, mb: 44 };
+    }
+    return { ml: 54, mr: 22, mt: 22, mb: 48 };
+  }
+
+  function worldToPix(p, b) {
+    const w = canvas.width, h = canvas.height;
+    const { ml, mr, mt, mb } = plotMargins();
+    if (state.dim === 1) {
+      const x = ml + (p[0] - b.min[0]) / (b.max[0] - b.min[0]) * (w - ml - mr);
+      const y = h * 0.52;
+      return [x, y];
+    }
+    const x = ml + (p[0] - b.min[0]) / (b.max[0] - b.min[0]) * (w - ml - mr);
+    const y = mt + (1 - (p[1] - b.min[1]) / (b.max[1] - b.min[1])) * (h - mt - mb);
+    return [x, y];
+  }
+  function pixToWorld(x, y, b) {
+    const w = canvas.width, h = canvas.height;
+    const { ml, mr, mt, mb } = plotMargins();
+    if (state.dim === 1) {
+      const t = (x - ml) / (w - ml - mr);
+      return [b.min[0] + t * (b.max[0] - b.min[0])];
+    }
+    const tx = (x - ml) / (w - ml - mr);
+    const ty = 1 - (y - mt) / (h - mt - mb);
+    return [
+      b.min[0] + tx * (b.max[0] - b.min[0]),
+      b.min[1] + ty * (b.max[1] - b.min[1])
+    ];
+  }
+  function scaleR(r, b) {
+    const w = canvas.width;
+    const { ml, mr } = plotMargins();
+    const span = b.max[0] - b.min[0];
+    return r / span * (w - ml - mr);
+  }
+
+  function drawAxes(b) {
+    ctx.strokeStyle = "#c5d0dc";
+    ctx.lineWidth = 1;
+    const w = canvas.width, h = canvas.height;
+    const { ml, mr, mt, mb } = plotMargins();
+    ctx.fillStyle = "#526177";
+    ctx.font = "13px system-ui,sans-serif";
+    ctx.textAlign = "center";
+    if (state.dim === 1) {
+      const y = h * 0.52;
+      ctx.beginPath();
+      ctx.moveTo(ml, y); ctx.lineTo(w - mr, y);
+      ctx.stroke();
+      ctx.fillText("intensity", (ml + w - mr) / 2, h - 14);
+      const ticks = null;
+      const vals = ticks || Array.from({ length: 5 }, (_, i) => b.min[0] + (i / 4) * (b.max[0] - b.min[0]));
+      vals.forEach((xv) => {
+        const [px] = worldToPix([xv], b);
+        ctx.beginPath(); ctx.moveTo(px, y - 6); ctx.lineTo(px, y + 6); ctx.stroke();
+        ctx.textBaseline = "top";
+        ctx.fillText(xv.toFixed(0), px, y + 36);
+      });
+      ctx.textBaseline = "alphabetic";
+      return;
+    }
+    ctx.beginPath();
+    ctx.moveTo(ml, mt); ctx.lineTo(ml, h - mb); ctx.lineTo(w - mr, h - mb);
+    ctx.stroke();
+    ctx.fillText("feature 1  (x)", (ml + w - mr) / 2, h - 14);
+    ctx.save();
+    ctx.translate(16, (mt + h - mb) / 2);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillText("feature 2  (y)", 0, 0);
+    ctx.restore();
+    for (let i = 0; i <= 4; i++) {
+      const xv = b.min[0] + (i / 4) * (b.max[0] - b.min[0]);
+      const [px] = worldToPix([xv, b.min[1]], b);
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillText(xv.toFixed(0), px, h - mb + 6);
+      const yv = b.min[1] + (i / 4) * (b.max[1] - b.min[1]);
+      const p2 = worldToPix([b.min[0], yv], b);
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.fillText(yv.toFixed(0), ml - 8, p2[1]);
+    }
+    ctx.textBaseline = "alphabetic";
+  }
+
+  function drawVoronoi(centers, b) {
+    const w = canvas.width, h = canvas.height;
+    const { ml, mr, mt, mb } = plotMargins();
+    const step = 6;
+    for (let y = mt; y < h - mb; y += step) {
+      for (let x = ml; x < w - mr; x += step) {
+        const pw = pixToWorld(x + step / 2, y + step / 2, b);
+        const k = nearest(pw, centers);
+        ctx.fillStyle = COLORS[k % COLORS.length] + "22";
+        ctx.fillRect(x, y, step, step);
+      }
+    }
+  }
+
+  function plus(x, y, color, s) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x - s, y); ctx.lineTo(x + s, y);
+    ctx.moveTo(x, y - s); ctx.lineTo(x, y + s);
+    ctx.stroke();
+  }
+  function dot(x, y, color, r, stroke) {
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+  }
+  function arrow(x1, y1, x2, y2, color) {
+    const ang = Math.atan2(y2 - y1, x2 - x1);
+    const len = Math.hypot(x2 - x1, y2 - y1);
+    if (len < 4) return;
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    const ah = 8;
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - ah * Math.cos(ang - 0.4), y2 - ah * Math.sin(ang - 0.4));
+    ctx.lineTo(x2 - ah * Math.cos(ang + 0.4), y2 - ah * Math.sin(ang + 0.4));
+    ctx.closePath();
+    ctx.fill();
+  }
+  function circleWindow(x, y, pr, color, fillA) {
+    ctx.beginPath();
+    ctx.arc(x, y, pr, 0, Math.PI * 2);
+    if (fillA) {
+      ctx.fillStyle = fillA;
+      ctx.fill();
+    }
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+  function rectWindow(x, y, pr, color) {
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color + "18";
+    ctx.lineWidth = 2;
+    const h = 52;
+    const left = x - pr, top = y - h / 2, rw = pr * 2;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(left, top, rw, h, 6);
+    else ctx.rect(left, top, rw, h);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  function clusterColor(members) {
+    return COLORS[Math.min.apply(null, members) % COLORS.length];
+  }
+
+  function convexHull(coords) {
+    const pts = coords.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    if (pts.length <= 2) return pts;
+    const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    const lower = [];
+    for (const p of pts) {
+      while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+      lower.push(p);
+    }
+    const upper = [];
+    for (let i = pts.length - 1; i >= 0; i--) {
+      const p = pts[i];
+      while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+      upper.push(p);
+    }
+    lower.pop();
+    upper.pop();
+    return lower.concat(upper);
+  }
+
+  function drawHull(members, color, b) {
+    const pix = members.map((i) => worldToPix(state.points[i], b));
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color + "14";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 4]);
+    if (pix.length === 1) {
+      ctx.beginPath();
+      ctx.arc(pix[0][0], pix[0][1], 16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (pix.length === 2) {
+      ctx.beginPath();
+      ctx.arc(pix[0][0], pix[0][1], 16, 0, Math.PI * 2);
+      ctx.arc(pix[1][0], pix[1][1], 16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(pix[0][0], pix[0][1]);
+      ctx.lineTo(pix[1][0], pix[1][1]);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(pix[0][0], pix[0][1], 16, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(pix[1][0], pix[1][1], 16, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      const h = convexHull(pix);
+      ctx.beginPath();
+      ctx.moveTo(h[0][0], h[0][1]);
+      for (let i = 1; i < h.length; i++) ctx.lineTo(h[i][0], h[i][1]);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+
+  function drawHierarchical(step, b) {
+    const pts = state.points;
+    const cut = step.type === "done" ? currentCut(step) : null;
+    const clusterList = cut ? cut.clusters : (step.clusters || []);
+    clusterList.forEach((c) => {
+      if (c.members.length) drawHull(c.members, clusterColor(c.members), b);
+    });
+    if (step.pair) {
+      const a = worldToPix(pts[step.pair[0]], b);
+      const b2 = worldToPix(pts[step.pair[1]], b);
+      ctx.strokeStyle = "#ba731a";
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(a[0], a[1]);
+      ctx.lineTo(b2[0], b2[1]);
+      ctx.stroke();
+    }
+    pts.forEach((p, i) => {
+      const [x, y] = worldToPix(p, b);
+      const members = clusterList.find((c) => c.members.includes(i));
+      const color = members ? clusterColor(members.members) : UNLABELED;
+      const active = step.pair && (step.pair[0] === i || step.pair[1] === i);
+      dot(x, y, color, active ? 8 : 6, "#17253b");
+      ctx.fillStyle = "#17253b";
+      ctx.font = "600 13px system-ui,sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "bottom";
+      ctx.fillText(LETTERS[i], x, y - 10);
+    });
+    const w = canvas.width;
+    const { mr } = plotMargins();
+    ctx.strokeStyle = "#dbe2ea";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(w - mr, 12);
+    ctx.lineTo(w - mr, canvas.height - 12);
+    ctx.stroke();
+    drawDendrogram(step);
+  }
+
+  function drawDendrogram(step) {
+    const w = canvas.width, h = canvas.height;
+    const { mr, mt, mb } = plotMargins();
+    const x0 = w - mr + 18;
+    const x1 = w - 16;
+    const y0 = mt + 8;
+    const y1 = h - mb;
+    const order = step.finalOrder || [];
+    const n = order.length;
+    if (!n) return;
+    const leafX = {};
+    order.forEach((p, i) => { leafX[p] = x0 + (i + 0.5) / n * (x1 - x0); });
+    const merges = step.merges || [];
+    const maxH = Math.max(1, step.maxDist || 0, ...merges.map((m) => m.dist));
+    const yAt = (d) => y1 - (d / maxH) * (y1 - y0 - 12);
+    ctx.fillStyle = "#526177";
+    ctx.font = "12px system-ui,sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.fillText("distance", (x0 + x1) / 2, 8);
+    ctx.strokeStyle = "#c5d0dc";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x0 - 4, y1);
+    ctx.lineTo(x1, y1);
+    ctx.moveTo(x0 - 4, y1);
+    ctx.lineTo(x0 - 4, y0);
+    ctx.stroke();
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    for (let t = 0; t <= 2; t++) {
+      const d = (t / 2) * maxH;
+      const y = yAt(d);
+      ctx.fillStyle = "#526177";
+      ctx.fillText(d.toFixed(1), x0 - 8, y);
+    }
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    order.forEach((p) => {
+      ctx.fillStyle = "#17253b";
+      ctx.fillText(LETTERS[p], leafX[p], y1 + 6);
+    });
+    const nodeX = {};
+    const nodeY = {};
+    order.forEach((p) => { nodeX["p" + p] = leafX[p]; nodeY["p" + p] = y1; });
+    ctx.lineWidth = 2;
+    merges.forEach((m, mi) => {
+      const leftKey = m.left.length === 1 ? "p" + m.left[0] : "m" + m.left.join(",");
+      const rightKey = m.right.length === 1 ? "p" + m.right[0] : "m" + m.right.join(",");
+      const xL = nodeX[leftKey], xR = nodeX[rightKey];
+      const yL = nodeY[leftKey], yR = nodeY[rightKey];
+      const yM = yAt(m.dist);
+      const xM = (xL + xR) / 2;
+      const key = "m" + m.left.concat(m.right).join(",");
+      nodeX[key] = xM;
+      nodeY[key] = yM;
+      const last = mi === merges.length - 1 && step.type === "merge";
+      const cutT = step.type === "done" ? currentCut(step).T : null;
+      const below = cutT != null && m.dist <= cutT + 1e-9;
+      ctx.strokeStyle = last ? "#13846e" : (below ? clusterColor(m.left.concat(m.right)) : (cutT != null ? "#8a94a3" : "#17253b"));
+      ctx.beginPath();
+      ctx.moveTo(xL, yL);
+      ctx.lineTo(xL, yM);
+      ctx.lineTo(xR, yM);
+      ctx.lineTo(xR, yR);
+      ctx.stroke();
+    });
+    if (step.pending) {
+      const m = step.pending;
+      const leftKey = m.left.length === 1 ? "p" + m.left[0] : "m" + m.left.join(",");
+      const rightKey = m.right.length === 1 ? "p" + m.right[0] : "m" + m.right.join(",");
+      const xL = nodeX[leftKey], xR = nodeX[rightKey];
+      const yL = nodeY[leftKey], yR = nodeY[rightKey];
+      const yM = yAt(m.dist);
+      ctx.strokeStyle = "#ba731a";
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(xL, yL);
+      ctx.lineTo(xL, yM);
+      ctx.lineTo(xR, yM);
+      ctx.lineTo(xR, yR);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    if (step.type === "done") {
+      const cut = currentCut(step);
+      const yCut = yAt(cut.T);
+      ctx.strokeStyle = "#ba731a";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      ctx.moveTo(x0 - 4, yCut);
+      ctx.lineTo(x1, yCut);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#ba731a";
+      ctx.font = "12px system-ui,sans-serif";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "bottom";
+      ctx.fillText("cut  K=" + cut.k, x0, yCut - 4);
+    }
+  }
+
+  function stackY(points, b) {
+    const bins = new Map();
+    const ys = [];
+    for (let i = 0; i < points.length; i++) {
+      const key = points[i][0].toFixed(1);
+      const n = bins.get(key) || 0;
+      bins.set(key, n + 1);
+      const [x, y0] = worldToPix(points[i], b);
+      ys[i] = [x, y0 - n * 11];
+    }
+    return ys;
+  }
+
+  function draw() {
+    const step = state.steps[state.i];
+    const b = bounds();
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#f5f8fb";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if (step && step.voronoi && step.centers && step.centers.length) drawVoronoi(step.centers, b);
+    drawAxes(b);
+    if (state.algo === "hierarchical") {
+      drawHierarchical(step, b);
+      return;
+    }
+
+    const pts = state.points;
+    const dim = state.dim;
+    const pix = dim === 1 ? stackY(pts, b) : pts.map((p) => worldToPix(p, b));
+    const labels = step.labels || pts.map(() => -1);
+    const memberSet = new Set();
+    if (step.members) for (const m of step.members) for (const i of m) memberSet.add(i);
+
+    for (let i = 0; i < pts.length; i++) {
+      const [x, y] = pix[i];
+      const lab = labels[i];
+      const color = lab >= 0 ? COLORS[lab % COLORS.length] : UNLABELED;
+      if (state.algo === "kmeans") plus(x, y, color, dim === 1 ? 6 : 5);
+      else {
+        const rad = dim === 1 ? (memberSet.has(i) ? 7 : 6) : (memberSet.has(i) ? 6 : 4.5);
+        dot(x, y, color, rad, memberSet.has(i) ? "#17253b" : "#fff");
+      }
+    }
+
+    if (step.oldCenters) {
+      for (let i = 0; i < step.oldCenters.length; i++) {
+        const [x, y] = worldToPix(dim === 1 ? [step.oldCenters[i][0], 0] : step.oldCenters[i], b);
+        dot(x, y, COLORS[i % COLORS.length] + "55", 8, "#fff");
+        if (step.centers[i]) {
+          const p2 = worldToPix(dim === 1 ? [step.centers[i][0], 0] : step.centers[i], b);
+          arrow(x, y, p2[0], p2[1], COLORS[i % COLORS.length]);
+        }
+      }
+    }
+    if (step.centers) {
+      for (let i = 0; i < step.centers.length; i++) {
+        const c = step.centers[i];
+        const [x, y] = worldToPix(dim === 1 ? [c[0], 0] : c, b);
+        dot(x, y, COLORS[i % COLORS.length], 10, "#17253b");
+      }
+    }
+
+    const windows = step.windows || [];
+    const pr = scaleR(state.radius, b);
+    const drawDisks = state.showWindows && windows.length;
+    if (windows.length) {
+      windows.forEach((w, i) => {
+        const wc = winColor(step, i);
+        const [x, y] = worldToPix(dim === 1 ? [w[0], 0] : w, b);
+        if (drawDisks) {
+          if (dim === 1) rectWindow(x, canvas.height * 0.52, pr, wc);
+          else circleWindow(x, y, pr, wc, wc + "18");
+        }
+        if (step.oldWindows && step.oldWindows[i]) {
+          const o = worldToPix(dim === 1 ? [step.oldWindows[i][0], 0] : step.oldWindows[i], b);
+          arrow(o[0], dim === 1 ? canvas.height * 0.52 : o[1], x, dim === 1 ? canvas.height * 0.52 : y, wc);
+        }
+      });
+    }
+    if (step.means && (windows.length <= 12 || dim === 1)) {
+      step.means.forEach((m, i) => {
+        const [x, y] = worldToPix(dim === 1 ? [m[0], 0] : m, b);
+        const w = windows[i];
+        if (w) {
+          const p = worldToPix(dim === 1 ? [w[0], 0] : w, b);
+          arrow(p[0], dim === 1 ? canvas.height * 0.52 : p[1], x, dim === 1 ? canvas.height * 0.52 : y, "#ba731a");
+        }
+        dot(x, dim === 1 ? canvas.height * 0.52 : y, "#ba731a", 5, "#fff");
+      });
+    }
+    windows.forEach((w, i) => {
+      const wc = winColor(step, i);
+      const [x, y] = worldToPix(dim === 1 ? [w[0], 0] : w, b);
+      dot(x, dim === 1 ? canvas.height * 0.52 : y, wc, windows.length > 12 ? 4 : 6, "#17253b");
+    });
+  }
+
+  function winColor(step, i) {
+    if (step.winCluster) return COLORS[step.winCluster[i] % COLORS.length];
+    if (step.windows && step.windows.length === 1) return "#2664b8";
+    return COLORS[i % COLORS.length];
+  }
+
+  function algoCopy() {
+    if (state.algo === "kmeans") {
+      return {
+        items: [
+          "Choose k data points to act as cluster centers",
+          "Allocate each data point to the nearest center",
+          "Ensure every cluster has at least one data point",
+          "Replace centers with the mean of their elements",
+          "Until the cluster centers are unchanged"
+        ],
+        active: {
+          data: 0, init: 0, assign: 1, empty: 2, recompute: 3, done: 4
+        }
+      };
+    }
+    if (state.algo === "hierarchical") {
+      return {
+        items: [
+          "Assign each point to its own cluster",
+          "Identify the two closest clusters (linkage)",
+          "Merge them and update the distance matrix",
+          "Repeat until one cluster; then cut the dendrogram to segment"
+        ],
+        active: { init: 0, identify: 1, merge: 2, done: 3 }
+      };
+    }
+    return {
+      items: [
+        "Choose a search window (width r) at each point",
+        "Compute the mean of the data in the window",
+        "Center the window at that mean",
+        "Repeat until convergence, then merge windows at the same peak"
+      ],
+      active: { data: 0, windows: 0, mean: 1, shift: 2, merge: 3, labeled: 3, converged: 3 }
+    };
+  }
+
+  function render() {
+    const step = state.steps[state.i];
+    draw();
+    $("step-count").textContent = "Step " + (state.i + 1) + " / " + state.steps.length
+      + (step.iter ? "  ·  iteration " + step.iter : "");
+    $("cap-kicker").textContent = state.algo === "kmeans" ? "K-means" : state.algo === "hierarchical" ? "Hierarchical" : "Mean shift";
+    if (state.algo === "hierarchical" && step.type === "done") {
+      const cut = currentCut(step);
+      $("cap-line").textContent = "Cut the dendrogram: " + cut.k + " segment" + (cut.k === 1 ? "" : "s");
+      $("cap-sub").textContent = "Threshold by number of clusters or by merge distance. Cut at d = " + cut.T.toFixed(2) + ".";
+    } else {
+      $("cap-line").textContent = step.title;
+      $("cap-sub").textContent = step.quote + (step.note ? "  " + step.note : "");
+    }
+    $("next").disabled = state.i >= state.steps.length - 1;
+    $("prev").disabled = state.i <= 0;
+
+    updateCutControls();
+    const box = algoCopy();
+    const act = box.active[step.type] ?? 0;
+    $("algo-box").innerHTML = "<ol>" + box.items.map((t, i) =>
+      "<li class=\"" + (i === act ? "now" : "") + "\">" + t + "</li>"
+    ).join("") + "</ol>";
+
+    const legend = $("legend");
+    legend.innerHTML = "";
+    function item(color, text, plusMark) {
+      const s = document.createElement("span");
+      const sw = document.createElement("i");
+      sw.className = "swatch";
+      sw.style.background = plusMark ? "transparent" : color;
+      sw.style.borderColor = color;
+      if (plusMark) sw.style.boxShadow = "inset 5px 0 0 " + color + ", inset -5px 0 0 " + color;
+      s.appendChild(sw);
+      s.appendChild(document.createTextNode(text));
+      legend.appendChild(s);
+    }
+    if (state.algo === "kmeans") {
+      item(UNLABELED, "Data point (does not move)", true);
+      item("#17253b", "Cluster center μ (moves)");
+    } else if (state.algo === "hierarchical") {
+      item(UNLABELED, "Point (its own cluster at the start)");
+      item("#ba731a", step.type === "done" ? "Cut line on the dendrogram" : "Pair that realizes the linkage");
+      if (step.type === "done") {
+        currentCut(step).clusters.forEach((c, i) => {
+          item(clusterColor(c.members), "Segment " + (i + 1) + " (" + c.members.map((p) => LETTERS[p]).join("") + ")");
+        });
+      }
+    } else {
+      item(UNLABELED, "Original data (fixed; used in every mean)");
+      item("#2664b8", "Window center (assignment; walks)");
+      item("#ba731a", "Mean of original points in the window");
+    }
+    if (state.algo !== "hierarchical") {
+      const labs = step.labels || [];
+      const used = [...new Set(labs.filter((x) => x >= 0))].sort((a, b) => a - b);
+      used.forEach((k) => item(COLORS[k % COLORS.length], "Cluster " + (k + 1)));
+    }
+  }
+
+  function syncParamsVisibility() {
+    const km = state.algo === "kmeans";
+    const ms = state.algo === "meanshift";
+    const hi = state.algo === "hierarchical";
+    $("k-wrap").hidden = !km;
+    $("r-wrap").hidden = !ms;
+    $("windows-wrap").hidden = !ms;
+    $("link-wrap").hidden = !hi;
+    $("cutk-wrap").hidden = true;
+    $("cutd-wrap").hidden = true;
+    $("radius-out").textContent = String(state.radius);
+  }
+
+  function fillCutK(n) {
+    const sel = $("cut-k");
+    if (sel.options.length === n && sel.options[0] && sel.options[0].value === "1") return;
+    sel.innerHTML = "";
+    for (let k = 1; k <= n; k++) {
+      const o = document.createElement("option");
+      o.value = String(k);
+      o.textContent = String(k);
+      sel.appendChild(o);
+    }
+  }
+
+  function updateCutControls() {
+    const step = state.steps[state.i];
+    const last = state.algo === "hierarchical" && step && step.type === "done";
+    $("cutk-wrap").hidden = !last;
+    $("cutd-wrap").hidden = !last;
+    if (!last) return;
+    fillCutK(state.points.length);
+    if (state.cutDist == null) {
+      state.cutDist = distForK(step.merges, state.points.length, state.cutK, step.maxDist);
+    }
+    state.cutK = kForDist(step.merges, state.points.length, state.cutDist);
+    $("cut-k").value = String(state.cutK);
+    $("cut-d").value = String(Math.round((state.cutDist / step.maxDist) * 100));
+    $("cut-d-out").textContent = state.cutDist.toFixed(2);
+  }
+
+  document.querySelectorAll(".choice").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.algo = btn.dataset.algo;
+      document.querySelectorAll(".choice").forEach((b) => b.setAttribute("aria-pressed", b === btn ? "true" : "false"));
+      state.i = 0;
+      state.cutDist = null;
+      syncParamsVisibility();
+      rebuild();
+    });
+  });
+  $("k").addEventListener("change", (e) => { state.k = +e.target.value; state.i = 0; rebuild(); });
+  $("radius").addEventListener("input", (e) => {
+    state.radius = +e.target.value;
+    $("radius-out").textContent = String(state.radius);
+  });
+  $("radius").addEventListener("change", () => { state.i = 0; rebuild(); });
+  $("show-windows").addEventListener("change", (e) => {
+    state.showWindows = e.target.checked;
+    render();
+  });
+  $("linkage").addEventListener("change", (e) => {
+    state.linkage = e.target.value;
+    state.i = 0;
+    state.cutDist = null;
+    rebuild();
+  });
+  $("cut-k").addEventListener("change", (e) => {
+    state.cutK = +e.target.value;
+    const step = state.steps[state.i];
+    state.cutDist = distForK(step.merges, state.points.length, state.cutK, step.maxDist);
+    render();
+  });
+  $("cut-d").addEventListener("input", (e) => {
+    const step = state.steps[state.i];
+    state.cutDist = (+e.target.value / 100) * step.maxDist;
+    state.cutK = kForDist(step.merges, state.points.length, state.cutDist);
+    render();
+  });
+
+  $("next").addEventListener("click", () => { if (state.i < state.steps.length - 1) { state.i++; render(); } });
+  $("prev").addEventListener("click", () => { if (state.i > 0) { state.i--; render(); } });
+  $("reset").addEventListener("click", () => {
+    state.i = 0;
+    state.cutDist = null;
+    if (state.algo !== "hierarchical") state.seed += 1;
+    rebuild();
+  });
+
+  canvas.addEventListener("click", () => {
+    if (state.i < state.steps.length - 1) { state.i++; render(); }
+  });
+
+  document.addEventListener("keydown", (ev) => {
+    if (ev.target.matches("input, select, textarea")) return;
+    if (ev.key === "ArrowRight" || ev.key === " ") { ev.preventDefault(); $("next").click(); }
+    if (ev.key === "ArrowLeft") { ev.preventDefault(); $("prev").click(); }
+    if (ev.key === "r" || ev.key === "R") $("reset").click();
+  });
+
+  syncParamsVisibility();
+  rebuild();
+})();
+</script>
+</body>
+</html>
